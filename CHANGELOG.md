@@ -1,5 +1,168 @@
 # Changelog
 
+## 1.4.1 (Key Expiry footer removed)
+
+The DEXO overlay no longer draws the bottom-left `Thursday, Key Expiry PM`
+footer. All weekday strings, `AM `/`PM ` and `Key Expiry` in the libkentos
+`.rodata` string table are replaced with empty strings. The licence/login
+patch from 1.0.12 and the menu are unchanged.
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` | 7,465,872 | `701f5abc1e5bb1ba47d32bd1618421c1689eeaa4c0e9c4666530d34fd749fd90` |
+| `libBangjo.so` | 9,023,752 | (unchanged) |
+
+`tools/gate_test.py`: `GATE_TEST_OK` (login bypassed, floating button and menu work).
+The 16 trailing zero bytes change the file size so the online loader treats it as a new version.
+
+## 1.3.0 (GOT hooks in the original binary)
+
+The working 1.0.12 `libkentos.so` is patched in place; the interface and all
+other behaviour stay untouched.
+
+* `eglSwapBuffers` is installed through the built-in `plthook_replace` on
+  `libUE4.so` instead of a shadowhook inline hook on `libEGL.so`.
+* Both `ANativeWindow_getWidth/Height` inline-hook calls are detached (they
+  passed the wrong module name and never installed).
+* The `initializeMotionEvent` inline hooks are replaced by a GOT hook of
+  `AInputQueue_getEvent`; a small stub calls the original and feeds the menu
+  through `0x1630e8(event, 1.0, 1.0)`.
+* The stubs live in the unused login-window function at `0xe7354` (the login
+  branch is disabled in 1.0.12).
+
+Result: no instruction inside `libEGL.so`, `libandroid.so` or `libinput.so` is
+modified, so ACE has no opcode mismatch to report there.
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` | 7,465,886 | `f4e659b59b2a17097e652752cdc5c4296441c54c6edc7f28dfdc7b928e3caeb9` |
+| `libBangjo.so` | 9,023,752 | `25871d99c901f0260b6d83c262c539e39bab54a1d072d1ee6a5bad73c1a83d7b` |
+
+## 1.2.0 (GOT hooks, fonts, no Bangjo UI)
+
+* `libkentos.so` rebuilt without inline hooks: `eglSwapBuffers` and
+  `AInputQueue_getEvent` are intercepted through GOT slots, no opcode is
+  rewritten; shadowhook/Dobby are not linked, exports are zero.
+* Authorization is not linked at all (login window, backend, exchange, reply and
+  key transport are absent).
+* `dexo_load_ui_font()` restores the Jost font and the FontAwesome icon range,
+  so the menu keeps its interface.
+* `libBangjo.so` is replaced by a valid 5,264-byte placeholder, removing its
+  `Secure Access` login window and `Gengar Cheats` overlay.
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` | 5,721,525 | `93250e06bec9d951c71d222861e81a5f7c5574764f9b5cb7e3105648380ce2e4` |
+| `libBangjo.so` | 5,264 | `85622f7f5fcc3dd5458cd2884647b6e49599b6edcfa6721f5ad009b23b368f9e` |
+
+## 1.1.7 (restore working 1.0.12)
+
+Reverted the reconstructed-library releases. `latest` again serves the patched
+original `libkentos.so` (7,465,856, `e40f38eb…`) and the unchanged
+`libBangjo.so` (9,023,752, `25871d99…`) — the configuration that shows the DEXO
+menu with its normal interface and without the Bangjo login window.
+
+The reconstructed builds 1.1.0–1.1.6 must not be shipped: they restored the
+authorization flow, lost the embedded font/icons and drew Bangjo's overlay on
+top of the DEXO frame. The anti-detect work continues on the patched binary
+instead of replacing it.
+
+## 1.1.6 (single UI)
+
+* `eglSwapBuffers` is now patched in every loaded module, while the call target
+  is the real implementation resolved from `libEGL.so` with `dlsym`. Bangjo
+  hooks the same symbol through xhook in more than one place; patching only
+  `libUE4.so` left its hook chained, so its login window and menu were still
+  drawn over the DEXO frame.
+* A watchdog re-applies the patch every 1.5 s because Bangjo calls
+  `xhook_refresh()` from its own threads and can restore its hook.
+* Step logs removed: the crash fix was verified on the device — the main
+  process logged `ImGui backend ready` and stayed alive (only the unrelated
+  `com.tencent.ig:plugin` xlog process crashed).
+
+Artifacts (release `v1.1.6`):
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` | 5,725,621 | `643a5f7b41c44076559190684aa51a92f9c2768fd9392cd898e27fe2b1912bfe` |
+| `libBangjo.so` | 9,023,752 | `25871d99c901f0260b6d83c262c539e39bab54a1d072d1ee6a5bad73c1a83d7b` |
+
+## 1.1.5 (crash fixes, single UI)
+
+* `dexo_entry.cpp` is compiled and linked. It was referenced only by the unused
+  `dexo_kentos` CMake target, so 1.1.0 shipped without a constructor: no EGL
+  hook, no input hook, no ImGui frame.
+* Crash on the first frame: nothing called `ImGui::CreateContext()`, so
+  `ImGui_ImplAndroid_Init()` dereferenced a null context inside
+  `ImGui::GetIO()`. The context is created before the backends.
+* Crash on the UE4 layer: `kGObjectsOffset` (`0x0f9ae670`) is not file-backed in
+  the 4.7.0 `libUE4.so` (it lands in `.bss`). `dexo_module_offset_ok()` now
+  accepts only file-backed segments, so the UE4 layer stays off instead of
+  reading garbage.
+* `eglSwapBuffers` is hooked only in `libUE4.so`, with a thread-local re-entry
+  guard and a `glGetString` context check.
+* `libBangjo` installs its own EGL hook and drew its login window and menu over
+  the DEXO frame. The real `eglSwapBuffers` is resolved from `libEGL.so` with
+  `dlsym`, so Bangjo's hook is no longer invoked and only the DEXO frame is
+  drawn.
+* Authorization removed from the build: `dexo_login_window`,
+  `dexo_login_backend`, `dexo_exchange`, `dexo_reply` and `key_transport` are
+  not linked.
+* No inline hooks, no shadowhook/Dobby, zero dynamic exports, no hardcoded
+  feedback endpoint.
+
+Artifacts (release `v1.1.5`):
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` | 5,729,719 | `343b15fa40dee807b169424994e7e59d991a5d714a80fd7a6d228e0a6e7cdc39` |
+| `libBangjo.so` | 9,023,752 | `25871d99c901f0260b6d83c262c539e39bab54a1d072d1ee6a5bad73c1a83d7b` |
+
+## 1.1.0 (reconstructed build, anti-detect)
+
+Global ACE (`libanogs.so` of `com.tencent.ig`) carries the detectors
+`inline_hook_opcode_dismatch`, `ms_hook_opcode`, `ms_rule_op_is_change` and
+`rule_op_is_change`, and reports them per module (`%s;mod_nm:%s`).
+`libTDataMaster.so` reads `/proc/<pid>/maps`, and `libanogs.so`,
+`libINTLCompliance.so`, `libtgpa.so` and `libcubehawk.so` enumerate modules via
+`dl_iterate_phdr`. A module whose function prologues were rewritten is exactly
+what those checks report.
+
+The previous artifact rewrote code in three places: `eglSwapBuffers` in
+libEGL.so, `android::InputConsumer::initializeMotionEvent` in libinput.so and
+`lua_pcall`/`luaL_loadbufferx` in libUE4.so (shadowhook/Dobby). That is the
+reported opcode mismatch.
+
+Changes in this build:
+
+* input is taken from the GOT slot of `AInputQueue_getEvent` inside libUE4.so,
+  so no instruction in any module is modified (only a relocation slot);
+* the Lua capture inline hooks are removed. libUE4.so exports no Lua symbols
+  (its `.dynsym` has 78 entries, all JNI/ANativeActivity), so the old code
+  could never bind a state anyway;
+* shadowhook and Dobby are no longer linked; nothing in the sources called
+  them;
+* the dynamic export table is reduced to zero symbols (`stealth-exports.map`),
+  instead of the 6682 symbols copied from the original export list;
+* the hardcoded feedback endpoint `tyomasam.beget.tech` and its bearer token
+  are removed, so feedback stays queued locally.
+
+Artifacts:
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `libkentos.so` (reconstructed) | 6,436,936 | `2b4f703fe9a634324db7ed3ad878572612ef6d40e6add674f39ce5a839792e8b` |
+
+Published as release `v1.1.0`; `releases/latest/download/libkentos.so` was
+verified to return this file (6,436,936 bytes) and
+`releases/latest/download/libBangjo.so` still returns 9,023,752 bytes with
+SHA-256 `25871d99c901f0260b6d83c262c539e39bab54a1d072d1ee6a5bad73c1a83d7b`.
+The loader compares the stored size, so it downloads the new library on the
+next start; no APK reinstall is required.
+
+`libBangjo.so` is unchanged: it hooks through xhook (GOT), not by rewriting
+opcodes, and imports no symbol from libkentos.
+
 ## 1.0.12
 
 * The original DEXO never showed the dialog. It silenced `reqLoginLobby` before the game used it, so no login packet was sent and the engine never armed its timeout. Our 1.0.9/1.0.10 attempts restored the real login and therefore created the watchdog condition.
